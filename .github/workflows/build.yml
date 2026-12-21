@@ -1,0 +1,52 @@
+name: build1837
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Clone private source
+        env:
+          SRC_TOKEN: ${{ secrets.SRC_TOKEN }}
+        run: |
+          set -e
+          git clone --depth 1 "https://x-access-token:${SRC_TOKEN}@github.com/QQ872978310/yunlian-ios-build.git" src
+          cd src && git log --oneline -1
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: src
+        run: xcodegen generate
+
+      - name: Build unsigned
+        working-directory: src
+        run: |
+          set -e
+          xcodebuild -project YunLianKey.xcodeproj -scheme YunLianKey -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > build.log 2>&1 || { grep -E "error:" build.log | head -40; exit 1; }
+          tail -3 build.log
+
+      - name: Package
+        working-directory: src
+        run: |
+          set -e
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          echo "APP=$APP"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist"
+          rm -rf Payload out.ipa; mkdir -p Payload; cp -R "$APP" Payload/
+          zip -qry out.ipa Payload
+          ls -lh out.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-ipa
+          path: src/out.ipa
+          retention-days: 7
